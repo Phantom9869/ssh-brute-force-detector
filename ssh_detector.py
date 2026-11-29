@@ -146,7 +146,7 @@ _PID_RE = re.compile(r"sshd(?:-session)?\[(\d+)\]")
 
 _FAILED_RE   = re.compile(_TS + r".*Failed (?:password|publickey|keyboard-interactive(?:/\w+)?|none) for (?:invalid user )?(\S+) from ([0-9A-Fa-f:.]+) port (\d+)")
 _INVALID_RE  = re.compile(_TS + r".*Invalid user (\S+) from ([0-9A-Fa-f:.]+)(?:\s+port (\d+))?")
-_ACCEPTED_RE = re.compile(_TS + r".*Accepted (?:password|publickey) for (\S+) from ([0-9A-Fa-f:.]+) port (\d+)")
+_ACCEPTED_RE = re.compile(_TS + r".*Accepted (?:password|publickey|keyboard-interactive(?:/\w+)?|none) for (\S+) from ([0-9A-Fa-f:.]+) port (\d+)")
 
 _ISO_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:[.,]\d+)?(Z|[+-]\d{2}:?\d{2})?$"

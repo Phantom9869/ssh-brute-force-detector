@@ -98,3 +98,29 @@ def test_parse_line_reads_failed_publickey():
     assert a is not None
     assert a.success is False and a.probe is False
     assert a.ip == "192.0.2.8" and a.user == "root" and a.port == 2222
+
+
+def test_accepted_keyboard_interactive_and_none_count_as_success(tmp_path):
+    # These methods already count as failures; a later success must too,
+    # otherwise a PAM or "none" login after guessing is missed as a breach.
+    log = write(tmp_path, [
+        "Nov 20 10:00:00 h sshd[30]: Failed password for alice from 203.0.113.40 port 22 ssh2",
+        "Nov 20 10:00:01 h sshd[31]: Failed password for alice from 203.0.113.40 port 22 ssh2",
+        "Nov 20 10:00:02 h sshd[32]: Accepted keyboard-interactive/pam for alice from 203.0.113.40 port 22 ssh2",
+        "Nov 20 10:00:10 h sshd[40]: Failed publickey for bob from 198.51.100.40 port 22 ssh2",
+        "Nov 20 10:00:11 h sshd[41]: Failed publickey for bob from 198.51.100.40 port 22 ssh2",
+        "Nov 20 10:00:12 h sshd[42]: Accepted none for bob from 198.51.100.40 port 22 ssh2",
+    ])
+    result = d.analyze_log(log, threshold=2)
+    assert result.reports["203.0.113.40"].succeeded == 1
+    assert result.reports["198.51.100.40"].succeeded == 1
+    assert {r.ip for r in result.breaches} == {"203.0.113.40", "198.51.100.40"}
+
+
+def test_parse_line_reads_accepted_keyboard_interactive():
+    a = d._parse_line(
+        "Nov 20 10:00:00 h sshd[42]: Accepted keyboard-interactive/pam for alice from 192.0.2.8 port 2222 ssh2"
+    )
+    assert a is not None
+    assert a.success is True and a.probe is False
+    assert a.ip == "192.0.2.8" and a.user == "alice" and a.port == 2222
