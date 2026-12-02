@@ -121,3 +121,20 @@ def test_cli_zero_threshold_is_an_error_not_a_traceback():
     assert proc.returncode == 1
     assert "Threshold must be an integer of at least 1" in proc.stdout
     assert "Traceback" not in proc.stderr
+
+
+def test_cli_eof_exits_130():
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "ssh_detector.py")],
+        input="", capture_output=True, text=True, cwd=ROOT, timeout=30,
+    )
+    assert proc.returncode == 130
+    assert "Traceback" not in proc.stdout
+    assert "Traceback" not in proc.stderr
+
+
+def test_cli_eof_after_a_choice_exits_130():
+    proc = run_cli("2")
+    assert proc.returncode == 130
+    assert "Traceback" not in proc.stdout
+    assert "Traceback" not in proc.stderr

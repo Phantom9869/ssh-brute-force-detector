@@ -416,30 +416,31 @@ def save_report(result: ScanResult, path: str) -> None:
 
 # ── Entry point ───────────────────────────────────────────────────────
 
-if __name__ == "__main__":
-    print("SSH Brute Force Detector")
-    print("  1. /var/log/auth.log")
-    print("  2. Custom log file")
-    print("  3. Generate sample log + analyze")
-    choice = input("\nChoose (1/2/3): ").strip()
-
-    if choice == "1":
-        log = "/var/log/auth.log"
-    elif choice == "2":
-        log = input("Log file path: ").strip()
-    elif choice == "3":
-        log = "sample_auth.log"
-        generate_sample_log(log)
-    else:
-        print("Invalid choice.")
-        raise SystemExit(1)
-
-    thresh_raw = input("Threshold      [5]: ").strip()
-    win    = input("Time window mins (blank = all): ").strip()
-    wl     = input("Whitelist IPs/CIDRs, comma-separated (blank = none): ").strip()
-    out    = input("Save JSON report to (blank = skip): ").strip() or None
-
+def main() -> int:
+    """Interactive prompt. Returns a process exit code."""
     try:
+        print("SSH Brute Force Detector")
+        print("  1. /var/log/auth.log")
+        print("  2. Custom log file")
+        print("  3. Generate sample log + analyze")
+        choice = input("\nChoose (1/2/3): ").strip()
+
+        if choice == "1":
+            log = "/var/log/auth.log"
+        elif choice == "2":
+            log = input("Log file path: ").strip()
+        elif choice == "3":
+            log = "sample_auth.log"
+            generate_sample_log(log)
+        else:
+            print("Invalid choice.")
+            return 1
+
+        thresh_raw = input("Threshold      [5]: ").strip()
+        win    = input("Time window mins (blank = all): ").strip()
+        wl     = input("Whitelist IPs/CIDRs, comma-separated (blank = none): ").strip()
+        out    = input("Save JSON report to (blank = skip): ").strip() or None
+
         thresh = int(thresh_raw or 5)
         result = analyze_log(
             log,
@@ -450,6 +451,14 @@ if __name__ == "__main__":
         display(result)
         if out:
             save_report(result, out)
+        return 0
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return 130
     except (OSError, ValueError) as e:
         print(f"Error: {e}")
-        raise SystemExit(1)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
