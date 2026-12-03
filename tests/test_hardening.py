@@ -138,3 +138,16 @@ def test_cli_eof_after_a_choice_exits_130():
     assert proc.returncode == 130
     assert "Traceback" not in proc.stdout
     assert "Traceback" not in proc.stderr
+
+
+@pytest.mark.parametrize("path", ["", "   ", "\n"])
+def test_blank_log_path_is_rejected(path):
+    with pytest.raises(ValueError, match="cannot be blank"):
+        d.analyze_log(path)
+
+
+def test_cli_blank_custom_log_is_an_error_not_a_traceback():
+    proc = run_cli("2", "", "5", "", "", "")
+    assert proc.returncode == 1
+    assert "cannot be blank" in proc.stdout
+    assert "Traceback" not in proc.stderr

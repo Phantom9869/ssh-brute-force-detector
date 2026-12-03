@@ -242,6 +242,8 @@ def analyze_log(
             ipaddress.ip_network(entry, strict=False)
         except ValueError:
             raise ValueError(f"Invalid whitelist entry (expected IP or CIDR): '{entry}'") from None
+    if not isinstance(log_file, (str, Path)) or not str(log_file).strip():
+        raise ValueError("Log file path cannot be blank.")
     reports: dict[str, IPReport] = {}
 
     try:
