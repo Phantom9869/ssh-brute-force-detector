@@ -413,7 +413,10 @@ def generate_sample_log(path: str = "sample_auth.log") -> None:
 # ── JSON export ───────────────────────────────────────────────────────
 
 def save_report(result: ScanResult, path: str) -> None:
-    Path(path).write_text(json.dumps(result.to_dict(), indent=2))
+    dest = Path(path)
+    if dest.is_dir():
+        raise IsADirectoryError(f"'{path}' is a directory, not a file")
+    dest.write_text(json.dumps(result.to_dict(), indent=2))
     print(f"  JSON report saved → '{path}'")
 
 # ── Entry point ───────────────────────────────────────────────────────

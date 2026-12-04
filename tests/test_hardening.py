@@ -151,3 +151,13 @@ def test_cli_blank_custom_log_is_an_error_not_a_traceback():
     assert proc.returncode == 1
     assert "cannot be blank" in proc.stdout
     assert "Traceback" not in proc.stderr
+
+
+def test_save_report_rejects_a_directory(tmp_path):
+    log = tmp_path / "auth.log"
+    log.write_text("")
+    result = d.analyze_log(str(log), threshold=5)
+    with pytest.raises(IsADirectoryError, match="is a directory, not a file"):
+        d.save_report(result, str(tmp_path))
+    # Nothing should have been written into the directory.
+    assert list(tmp_path.iterdir()) == [log]
