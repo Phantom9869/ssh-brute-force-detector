@@ -124,3 +124,37 @@ def test_parse_line_reads_accepted_keyboard_interactive():
     assert a is not None
     assert a.success is True and a.probe is False
     assert a.ip == "192.0.2.8" and a.user == "alice" and a.port == 2222
+
+
+
+def test_timeout_before_authentication_counts(tmp_path):
+    # Clients that stall before sending a username still belong in the
+    # failed-attempt tally; sshd logs no Failed-password line for them.
+    log = write(tmp_path, [
+        "Nov 20 10:00:00 h sshd[10]: Timeout before authentication for 203.0.113.50 port 22 [preauth]",
+        "Nov 20 10:00:01 h sshd[11]: error: Timeout before authentication for 203.0.113.50 port 22 [preauth]",
+        "Nov 20 10:00:02 h sshd[12]: fatal: Timeout before authentication for 203.0.113.50 port 22 [preauth]",
+    ])
+    result = d.analyze_log(log, threshold=3)
+    report = result.reports["203.0.113.50"]
+    assert report.failed == 3
+    assert report.usernames == {"(unknown)"}
+    assert [r.ip for r in result.suspicious] == ["203.0.113.50"]
+
+
+def test_parse_line_reads_timeout_before_authentication():
+    a = d._parse_line(
+        "Nov 20 10:00:00 h sshd[42]: Timeout before authentication for 192.0.2.8 port 2222 [preauth]"
+    )
+    assert a is not None
+    assert a.success is False and a.probe is False
+    assert a.ip == "192.0.2.8" and a.user == "(unknown)" and a.port == 2222
+    assert a.pid == "42"
+
+
+def test_parse_line_reads_timeout_for_ipv6():
+    a = d._parse_line(
+        "Nov 20 10:00:00 h sshd[9]: Timeout before authentication for 2001:db8::8 port 22 [preauth]"
+    )
+    assert a is not None
+    assert a.ip == "2001:db8::8" and a.success is False

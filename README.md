@@ -10,6 +10,7 @@ Requires Python 3.9+ and nothing outside the standard library.
 
 ## How it works
 - Parses auth log for repeated failed SSH login attempts
+- Counts a timeout before authentication as a failed attempt (no username is logged)
 - Flags IPs that exceed the threshold (default: 5 attempts)
 - Flags a likely breach when a login succeeds after failures from the same IP
 - Groups several offending IPs from one /24 (IPv4) or /64 (IPv6) as a coordinated cluster
@@ -21,6 +22,7 @@ Requires Python 3.9+ and nothing outside the standard library.
 - Addresses: IPv4 and IPv6
 - Whitelist: IPs or CIDR ranges, for example `10.0.0.0/8, 2001:db8::/32`
 - Unknown-username probes are counted once per attempt, even though sshd logs them twice
+- A client that times out before authentication is counted as a failed attempt
 - Usernames come from the log, so control characters are escaped before they reach your terminal
 
 ## Tests

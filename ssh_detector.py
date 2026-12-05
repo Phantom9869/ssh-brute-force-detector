@@ -147,6 +147,9 @@ _PID_RE = re.compile(r"sshd(?:-session)?\[(\d+)\]")
 _FAILED_RE   = re.compile(_TS + r".*Failed (?:password|publickey|keyboard-interactive(?:/\w+)?|none) for (?:invalid user )?(\S+) from ([0-9A-Fa-f:.]+) port (\d+)")
 _INVALID_RE  = re.compile(_TS + r".*Invalid user (\S+) from ([0-9A-Fa-f:.]+)(?:\s+port (\d+))?")
 _ACCEPTED_RE = re.compile(_TS + r".*Accepted (?:password|publickey|keyboard-interactive(?:/\w+)?|none) for (\S+) from ([0-9A-Fa-f:.]+) port (\d+)")
+# sshd logs this when a client stalls before sending any credentials.
+# The address comes before the port, and there is no username.
+_TIMEOUT_RE  = re.compile(_TS + r".*Timeout before authentication for ([0-9A-Fa-f:.]+) port (\d+)")
 
 _ISO_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:[.,]\d+)?(Z|[+-]\d{2}:?\d{2})?$"
@@ -188,6 +191,22 @@ def _parse_ts(raw: str, now: datetime | None = None) -> datetime | None:
             return parsed
     return None
 
+def _attempt(ts_str: str, user: str, ip: str, port: int, success: bool, line: str, *, probe: bool) -> Attempt | None:
+    ts = _parse_ts(ts_str)
+    if ts is None:
+        return None
+    try:
+        ip = str(ipaddress.ip_address(ip))   # reject junk, normalise IPv6
+    except ValueError:
+        return None
+    pid = _PID_RE.search(line)
+    return Attempt(
+        ts, ip, user, port, success,
+        pid=pid.group(1) if pid else None,
+        probe=probe,
+    )
+
+
 def _parse_line(line: str) -> Attempt | None:
     for pattern, success in (
         (_FAILED_RE,   False),
@@ -196,21 +215,17 @@ def _parse_line(line: str) -> Attempt | None:
     ):
         m = pattern.search(line)
         if m:
-            ts_str, user, ip = m.group(1), m.group(2), m.group(3)
             port = int(m.group(4)) if m.group(4) else 22
-            ts = _parse_ts(ts_str)
-            if ts is None:
-                return None
-            try:
-                ip = str(ipaddress.ip_address(ip))   # reject junk, normalise IPv6
-            except ValueError:
-                return None
-            pid = _PID_RE.search(line)
-            return Attempt(
-                ts, ip, user, port, success,
-                pid=pid.group(1) if pid else None,
+            return _attempt(
+                m.group(1), m.group(2), m.group(3), port, success, line,
                 probe=pattern is _INVALID_RE,
             )
+    m = _TIMEOUT_RE.search(line)
+    if m:
+        return _attempt(
+            m.group(1), "(unknown)", m.group(2), int(m.group(3)), False, line,
+            probe=False,
+        )
     return None
 
 # ── Core ──────────────────────────────────────────────────────────────
