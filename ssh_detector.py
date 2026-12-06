@@ -20,6 +20,7 @@ class Attempt:
     success:   bool
     pid:       str | None = None   # sshd process id, when the line carries one
     probe:     bool = False        # an "Invalid user" notice rather than a password try
+    epilogue:  bool = False        # preauth disconnect/close, often after a Failed line
 
 @dataclass
 class IPReport:
@@ -150,6 +151,16 @@ _ACCEPTED_RE = re.compile(_TS + r".*Accepted (?:password|publickey|keyboard-inte
 # sshd logs this when a client stalls before sending any credentials.
 # The address comes before the port, and there is no username.
 _TIMEOUT_RE  = re.compile(_TS + r".*Timeout before authentication for ([0-9A-Fa-f:.]+) port (\d+)")
+# A client that drops during preauth. "Disconnected from user" without
+# "authenticating" or "invalid" is a normal logout and must not match.
+_DISCONNECT_USER_RE = re.compile(
+    _TS + r".*(?:Disconnected from|Connection (?:closed|reset) by) "
+    r"(?:authenticating|invalid) user (\S+) ([0-9A-Fa-f:.]+) port (\d+)"
+)
+_DISCONNECT_HOST_RE = re.compile(
+    _TS + r".*(?:Disconnected from|Connection (?:closed|reset) by) "
+    r"([0-9A-Fa-f:.]+) port (\d+) \[preauth\]"
+)
 
 _ISO_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:[.,]\d+)?(Z|[+-]\d{2}:?\d{2})?$"
@@ -226,6 +237,24 @@ def _parse_line(line: str) -> Attempt | None:
             m.group(1), "(unknown)", m.group(2), int(m.group(3)), False, line,
             probe=False,
         )
+    m = _DISCONNECT_USER_RE.search(line)
+    if m:
+        a = _attempt(
+            m.group(1), m.group(2), m.group(3), int(m.group(4)), False, line,
+            probe=False,
+        )
+        if a is not None:
+            a.epilogue = True
+        return a
+    m = _DISCONNECT_HOST_RE.search(line)
+    if m:
+        a = _attempt(
+            m.group(1), "(unknown)", m.group(2), int(m.group(3)), False, line,
+            probe=False,
+        )
+        if a is not None:
+            a.epilogue = True
+        return a
     return None
 
 # ── Core ──────────────────────────────────────────────────────────────
@@ -281,8 +310,28 @@ def analyze_log(
     # sshd logs a probe of an unknown account twice: "Invalid user X from ..."
     # and then "Failed password for invalid user X from ..." for each try. Count
     # the password failures and drop the notice they already account for.
-    tried = {(a.pid, a.ip, a.user) for a in parsed if not a.probe and not a.success}
+    tried = {(a.pid, a.ip, a.user) for a in parsed
+             if not a.probe and not a.success and not a.epilogue}
     parsed = [a for a in parsed if not (a.probe and (a.pid, a.ip, a.user) in tried)]
+
+    # A preauth disconnect is often logged after Failed/Invalid lines for
+    # the same session. Keep it only when it is the only evidence of the try.
+    counted_keys = {(a.pid, a.ip, a.user) for a in parsed if not a.epilogue}
+    counted_sessions = {(a.pid, a.ip) for a in parsed if not a.epilogue and a.pid}
+    kept = []
+    seen_epilogue = set()
+    for a in parsed:
+        if a.epilogue:
+            if (a.pid, a.ip, a.user) in counted_keys:
+                continue
+            if a.pid and (a.pid, a.ip) in counted_sessions:
+                continue
+            key = (a.pid, a.ip) if a.pid else (a.pid, a.ip, a.user, a.timestamp)
+            if key in seen_epilogue:
+                continue
+            seen_epilogue.add(key)
+        kept.append(a)
+    parsed = kept
 
     for attempt in parsed:
         if cutoff and attempt.timestamp < cutoff:

@@ -158,3 +158,69 @@ def test_parse_line_reads_timeout_for_ipv6():
     )
     assert a is not None
     assert a.ip == "2001:db8::8" and a.success is False
+
+def test_preauth_disconnect_alone_counts(tmp_path):
+    # A client that drops during preauth leaves no Failed-password line.
+    log = write(tmp_path, [
+        "Nov 20 10:00:00 h sshd[10]: Disconnected from authenticating user root 203.0.113.60 port 22 [preauth]",
+        "Nov 20 10:00:01 h sshd[11]: Connection closed by authenticating user root 203.0.113.60 port 22 [preauth]",
+        "Nov 20 10:00:02 h sshd[12]: Connection reset by invalid user admin 203.0.113.60 port 22 [preauth]",
+    ])
+    result = d.analyze_log(log, threshold=3)
+    report = result.reports["203.0.113.60"]
+    assert report.failed == 3
+    assert report.usernames == {"root", "admin"}
+    assert [r.ip for r in result.suspicious] == ["203.0.113.60"]
+
+
+def test_preauth_disconnect_is_not_counted_twice_with_failure(tmp_path):
+    log = write(tmp_path, [
+        "Nov 20 10:00:00 h sshd[500]: Invalid user admin from 203.0.113.9 port 4000",
+        "Nov 20 10:00:01 h sshd[500]: Failed password for invalid user admin from 203.0.113.9 port 4000 ssh2",
+        "Nov 20 10:00:03 h sshd[500]: Failed password for invalid user admin from 203.0.113.9 port 4000 ssh2",
+        "Nov 20 10:00:05 h sshd[500]: Failed password for invalid user admin from 203.0.113.9 port 4000 ssh2",
+        "Nov 20 10:00:06 h sshd[500]: Connection closed by invalid user admin 203.0.113.9 port 4000 [preauth]",
+        "Nov 20 10:00:06 h sshd[500]: Disconnected from invalid user admin 203.0.113.9 port 4000 [preauth]",
+    ])
+    result = d.analyze_log(log, threshold=1)
+    assert result.reports["203.0.113.9"].failed == 3
+
+
+def test_closed_and_disconnected_same_session_count_once(tmp_path):
+    log = write(tmp_path, [
+        "Nov 20 10:00:00 h sshd[20]: Connection closed by 198.51.100.8 port 22 [preauth]",
+        "Nov 20 10:00:00 h sshd[20]: Disconnected from 198.51.100.8 port 22 [preauth]",
+    ])
+    assert d.analyze_log(log, threshold=1).reports["198.51.100.8"].failed == 1
+
+
+def test_parse_line_reads_preauth_disconnects():
+    a = d._parse_line(
+        "Nov 20 10:00:00 h sshd[42]: Disconnected from authenticating user root 192.0.2.8 port 2222 [preauth]"
+    )
+    assert a is not None
+    assert a.success is False and a.epilogue is True
+    assert a.ip == "192.0.2.8" and a.user == "root" and a.port == 2222
+
+    b = d._parse_line(
+        "Nov 20 10:00:00 h sshd[43]: Connection closed by 192.0.2.8 port 2222 [preauth]"
+    )
+    assert b is not None
+    assert b.success is False and b.epilogue is True
+    assert b.ip == "192.0.2.8" and b.user == "(unknown)" and b.port == 2222
+
+
+def test_parse_line_ignores_normal_logout():
+    # After a successful login sshd logs "Disconnected from user", not
+    # "authenticating user" or "invalid user", and not [preauth].
+    assert d._parse_line(
+        "Nov 20 10:00:00 h sshd[42]: Disconnected from user alice 192.0.2.8 port 2222"
+    ) is None
+
+
+def test_parse_line_reads_preauth_disconnect_for_ipv6():
+    a = d._parse_line(
+        "Nov 20 10:00:00 h sshd[9]: Disconnected from authenticating user root 2001:db8::8 port 22 [preauth]"
+    )
+    assert a is not None
+    assert a.ip == "2001:db8::8" and a.success is False and a.user == "root"
