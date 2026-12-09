@@ -21,6 +21,8 @@ class Attempt:
     pid:       str | None = None   # sshd process id, when the line carries one
     probe:     bool = False        # an "Invalid user" notice rather than a password try
     epilogue:  bool = False        # preauth disconnect/close, often after a Failed line
+    repeats:   int = 1             # messages folded into this line by syslog
+    summary:   bool = False        # came from a syslog "message repeated" line
 
 @dataclass
 class IPReport:
@@ -29,11 +31,11 @@ class IPReport:
 
     @property
     def failed(self) -> int:
-        return sum(1 for a in self.attempts if not a.success)
+        return sum(a.repeats for a in self.attempts if not a.success)
 
     @property
     def succeeded(self) -> int:
-        return sum(1 for a in self.attempts if a.success)
+        return sum(a.repeats for a in self.attempts if a.success)
 
     @property
     def usernames(self) -> set[str]:
@@ -218,6 +220,46 @@ def _attempt(ts_str: str, user: str, ip: str, port: int, success: bool, line: st
     )
 
 
+# rsyslog's repeated-message reduction (and sysklogd's "last message repeated")
+# folds identical consecutive lines into one summary line. The bracketed form
+# repeats the original message, so it can be expanded back into that many tries.
+_REPEATED_RE = re.compile(
+    _TS + r".*?\bmessage repeated (\d+) times: \[\s?(.*)\s?\]\s*$"
+)
+_LAST_REPEATED_RE = re.compile(
+    _TS + r".*?\blast message repeated (\d+) times\s*$"
+)
+_MAX_REPEATS = 1_000_000
+
+
+def _expand_repeated(lines: list[str]) -> list[tuple[str, int, bool]]:
+    """Pair each log line with how many messages it stands for.
+
+    "message repeated N times: [ MSG ]" becomes MSG with a count of N.
+    "last message repeated N times" carries no text, so the line before it is
+    counted N more times.
+    """
+    out: list[tuple[str, int, bool]] = []
+    for line in lines:
+        m = _REPEATED_RE.search(line)
+        if m:
+            # Keep the original prefix (timestamp, host, sshd[pid]) so the
+            # rebuilt line parses exactly like the message it stands for.
+            marker = line.rfind("message repeated", 0, m.start(2))
+            prefix = line[:marker]
+            rebuilt = prefix + m.group(3)
+            out.append((rebuilt, min(int(m.group(2)), _MAX_REPEATS), True))
+            continue
+        m = _LAST_REPEATED_RE.search(line)
+        if m:
+            if out:
+                prev, n, summ = out[-1]
+                out[-1] = (prev, n + min(int(m.group(2)), _MAX_REPEATS), summ)
+            continue
+        out.append((line, 1, False))
+    return out
+
+
 def _parse_line(line: str) -> Attempt | None:
     for pattern, success in (
         (_FAILED_RE,   False),
@@ -305,7 +347,13 @@ def analyze_log(
 
     cutoff = datetime.now() - timedelta(minutes=time_window) if time_window else None
 
-    parsed = [a for a in map(_parse_line, lines) if a]
+    parsed = []
+    for line, repeats, summary in _expand_repeated(lines):
+        attempt = _parse_line(line)
+        if attempt is not None:
+            attempt.repeats = repeats
+            attempt.summary = summary
+            parsed.append(attempt)
 
     # sshd logs a probe of an unknown account twice: "Invalid user X from ..."
     # and then "Failed password for invalid user X from ..." for each try. Count
@@ -319,7 +367,7 @@ def analyze_log(
     counted_keys = {(a.pid, a.ip, a.user) for a in parsed if not a.epilogue}
     counted_sessions = {(a.pid, a.ip) for a in parsed if not a.epilogue and a.pid}
     kept = []
-    seen_epilogue = set()
+    seen_epilogue: dict = {}
     for a in parsed:
         if a.epilogue:
             if (a.pid, a.ip, a.user) in counted_keys:
@@ -328,8 +376,13 @@ def analyze_log(
                 continue
             key = (a.pid, a.ip) if a.pid else (a.pid, a.ip, a.user, a.timestamp)
             if key in seen_epilogue:
+                # A syslog "message repeated" line for the same disconnect
+                # stands for more drops, so add its count to the kept one.
+                # Two differently worded disconnect lines are still one drop.
+                if a.summary:
+                    seen_epilogue[key].repeats += a.repeats
                 continue
-            seen_epilogue.add(key)
+            seen_epilogue[key] = a
         kept.append(a)
     parsed = kept
 

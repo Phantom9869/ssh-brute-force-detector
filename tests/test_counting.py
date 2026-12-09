@@ -224,3 +224,54 @@ def test_parse_line_reads_preauth_disconnect_for_ipv6():
     )
     assert a is not None
     assert a.ip == "2001:db8::8" and a.success is False and a.user == "root"
+
+
+def test_rsyslog_repeated_message_counts_each_folded_failure(tmp_path):
+    # rsyslog's repeated-message reduction writes the first line, then later
+    # "message repeated N times: [ ... ]" for the N identical lines it folded.
+    log = write(tmp_path, [
+        "Dec  9 10:00:00 h sshd[800]: Failed password for root from 203.0.113.30 port 6000 ssh2",
+        "Dec  9 10:00:05 h sshd[800]: message repeated 5 times: [ Failed password for root from 203.0.113.30 port 6000 ssh2]",
+    ])
+    assert d.analyze_log(log, threshold=1).reports["203.0.113.30"].failed == 6
+
+
+def test_sysklogd_last_message_repeated_counts_each_folded_failure(tmp_path):
+    log = write(tmp_path, [
+        "Dec  9 10:00:00 h sshd[801]: Failed password for admin from 203.0.113.31 port 6001 ssh2",
+        "Dec  9 10:00:05 h last message repeated 3 times",
+    ])
+    assert d.analyze_log(log, threshold=1).reports["203.0.113.31"].failed == 4
+
+
+def test_repeated_invalid_user_failures_are_not_double_counted_with_probe(tmp_path):
+    log = write(tmp_path, [
+        "Dec  9 10:01:00 h sshd[802]: Invalid user deploy from 203.0.113.32 port 6002",
+        "Dec  9 10:01:01 h sshd[802]: Failed password for invalid user deploy from 203.0.113.32 port 6002 ssh2",
+        "Dec  9 10:01:05 h sshd[802]: message repeated 4 times: [ Failed password for invalid user deploy from 203.0.113.32 port 6002 ssh2]",
+    ])
+    assert d.analyze_log(log, threshold=1).reports["203.0.113.32"].failed == 5
+
+
+def test_repeated_preauth_disconnect_adds_to_same_session(tmp_path):
+    log = write(tmp_path, [
+        "Dec  9 10:03:00 h sshd[803]: Connection closed by authenticating user carol 203.0.113.33 port 6003 [preauth]",
+        "Dec  9 10:03:05 h sshd[803]: message repeated 2 times: [ Connection closed by authenticating user carol 203.0.113.33 port 6003 [preauth]]",
+    ])
+    assert d.analyze_log(log, threshold=1).reports["203.0.113.33"].failed == 3
+
+
+def test_repeated_non_ssh_message_is_ignored(tmp_path):
+    log = write(tmp_path, [
+        "Dec  9 10:04:00 h CRON[900]: pam_unix(cron:session): session opened for user root",
+        "Dec  9 10:04:05 h CRON[900]: message repeated 7 times: [ pam_unix(cron:session): session opened for user root]",
+        "Dec  9 10:04:06 h last message repeated 2 times",
+    ])
+    assert d.analyze_log(log, threshold=1).reports == {}
+
+
+def test_huge_repeat_count_is_capped(tmp_path):
+    log = write(tmp_path, [
+        "Dec  9 10:05:00 h sshd[804]: message repeated 99999999999999999999 times: [ Failed password for root from 203.0.113.34 port 6004 ssh2]",
+    ])
+    assert d.analyze_log(log, threshold=1).reports["203.0.113.34"].failed == d._MAX_REPEATS

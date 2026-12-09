@@ -23,6 +23,7 @@ Requires Python 3.9+ and nothing outside the standard library.
 - Whitelist: IPs or CIDR ranges, for example `10.0.0.0/8, 2001:db8::/32`
 - Unknown-username probes are counted once per attempt, even though sshd logs them twice
 - A client that times out before authentication is counted as a failed attempt
+- Syslog's folded repeats (`message repeated N times: [ ... ]` and `last message repeated N times`) are counted as N attempts
 - Usernames come from the log, so control characters are escaped before they reach your terminal
 
 ## Tests
