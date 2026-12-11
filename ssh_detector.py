@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 import json
+import sys
+import argparse
 import ipaddress
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -529,17 +531,67 @@ def generate_sample_log(path: str = "sample_auth.log") -> None:
 
 # ── JSON export ───────────────────────────────────────────────────────
 
-def save_report(result: ScanResult, path: str) -> None:
+def save_report(result: ScanResult, path: str, quiet: bool = False) -> None:
     dest = Path(path)
     if dest.is_dir():
         raise IsADirectoryError(f"'{path}' is a directory, not a file")
     dest.write_text(json.dumps(result.to_dict(), indent=2))
-    print(f"  JSON report saved → '{path}'")
+    if not quiet:
+        print(f"  JSON report saved → '{path}'")
 
 # ── Entry point ───────────────────────────────────────────────────────
 
-def main() -> int:
-    """Interactive prompt. Returns a process exit code."""
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ssh_detector.py",
+        description="Detect SSH brute force attacks in a Linux auth log.",
+    )
+    parser.add_argument("log", help="path to the log file (auth.log, secure, journald export)")
+    parser.add_argument("-t", "--threshold", type=int, default=5,
+                        help="failed attempts before an IP is flagged (default: 5)")
+    parser.add_argument("-w", "--window", type=int, default=None, metavar="MINUTES",
+                        help="only count attempts from the last MINUTES minutes")
+    parser.add_argument("--whitelist", default="", metavar="LIST",
+                        help="comma-separated IPs or CIDRs to ignore, e.g. 10.0.0.0/8,192.0.2.1")
+    parser.add_argument("-o", "--json", default=None, metavar="PATH",
+                        help="also save the report as JSON to PATH")
+    parser.add_argument("-q", "--quiet", action="store_true",
+                        help="do not print the report (useful with --json)")
+    return parser
+
+
+def run_cli(argv: list[str]) -> int:
+    """Non-interactive mode: analyse the log named on the command line."""
+    args = build_parser().parse_args(argv)
+    try:
+        result = analyze_log(
+            args.log,
+            threshold=args.threshold,
+            whitelist=set(ip.strip() for ip in args.whitelist.split(",") if ip.strip()) or None,
+            time_window=args.window,
+        )
+        if not args.quiet:
+            display(result)
+        if args.json:
+            save_report(result, args.json, quiet=args.quiet)
+        return 0
+    except (OSError, ValueError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Interactive prompt, or command-line mode when arguments are given.
+
+    Returns a process exit code.
+    """
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv:
+        try:
+            return run_cli(argv)
+        except KeyboardInterrupt:
+            print()
+            return 130
     try:
         print("SSH Brute Force Detector")
         print("  1. /var/log/auth.log")

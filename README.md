@@ -8,6 +8,17 @@ Choose option 1 for the real auth log (`/var/log/auth.log`, usually needs `sudo`
 option 2 for any log file, or option 3 to generate a sample log and analyze it.
 Requires Python 3.9+ and nothing outside the standard library.
 
+You can also skip the prompts and pass the log file on the command line:
+
+```bash
+python3 ssh_detector.py /var/log/auth.log
+python3 ssh_detector.py auth.log --threshold 10 --window 60 --whitelist 10.0.0.0/8
+python3 ssh_detector.py auth.log --quiet --json report.json
+```
+
+Options: `-t/--threshold`, `-w/--window MINUTES`, `--whitelist LIST`, `-o/--json PATH`, `-q/--quiet`.
+Running with no arguments keeps the interactive prompts.
+
 ## How it works
 - Parses auth log for repeated failed SSH login attempts
 - Counts a timeout before authentication as a failed attempt (no username is logged)
