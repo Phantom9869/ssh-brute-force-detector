@@ -75,11 +75,36 @@ class IPReport:
             return False
         return min(s.timestamp for s in successes) > min(f.timestamp for f in failures)
 
+def _unmap(addr):
+    """Return the IPv4 address behind an IPv4-mapped IPv6 address.
+
+    sshd on a dual-stack socket can log an IPv4 client as ``::ffff:a.b.c.d``.
+    That is the same host as ``a.b.c.d``, so it is stored and compared as IPv4.
+    """
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped
+    return addr
+
+
+def _unmap_network(entry: str):
+    """Parse a whitelist entry, turning a mapped-IPv6 range into IPv4.
+
+    ``::ffff:10.0.0.0/104`` covers the same hosts as ``10.0.0.0/8``. A mapped
+    prefix shorter than /96 also spans addresses that are not mapped, so it is
+    left as IPv6.
+    """
+    net = ipaddress.ip_network(entry, strict=False)
+    if net.version == 6 and net.prefixlen >= 96 and net.network_address.ipv4_mapped is not None:
+        base = net.network_address.ipv4_mapped
+        return ipaddress.ip_network(f"{base}/{net.prefixlen - 96}", strict=False)
+    return net
+
+
 def is_whitelisted(ip: str, whitelist: set[str]) -> bool:
     """True if ip equals, or falls inside, any whitelist entry (address or CIDR)."""
-    addr = ipaddress.ip_address(ip)
+    addr = _unmap(ipaddress.ip_address(ip))
     for entry in whitelist:
-        net = ipaddress.ip_network(entry, strict=False)
+        net = _unmap_network(entry)
         if net.version == addr.version and addr in net:
             return True
     return False
@@ -211,7 +236,8 @@ def _attempt(ts_str: str, user: str, ip: str, port: int, success: bool, line: st
     if ts is None:
         return None
     try:
-        ip = str(ipaddress.ip_address(ip))   # reject junk, normalise IPv6
+        # reject junk, normalise IPv6, and fold ::ffff:a.b.c.d into a.b.c.d
+        ip = str(_unmap(ipaddress.ip_address(ip)))
     except ValueError:
         return None
     pid = _PID_RE.search(line)

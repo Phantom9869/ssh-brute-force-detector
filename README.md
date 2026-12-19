@@ -30,7 +30,7 @@ Running with no arguments keeps the interactive prompts.
 
 ## Supported input
 - Timestamps: syslog (`Nov 20 10:00:01`) and ISO-8601 (`2026-11-20T10:00:01`, with optional fraction and UTC offset)
-- Addresses: IPv4 and IPv6
+- Addresses: IPv4 and IPv6. An IPv4-mapped IPv6 address (`::ffff:203.0.113.12`) is treated as the IPv4 address, so its attempts are counted with `203.0.113.12` and an IPv4 whitelist entry covers it
 - Whitelist: IPs or CIDR ranges, for example `10.0.0.0/8, 2001:db8::/32`
 - Unknown-username probes are counted once per attempt, even though sshd logs them twice
 - A client that times out before authentication is counted as a failed attempt
