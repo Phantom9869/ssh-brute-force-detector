@@ -68,12 +68,17 @@ class IPReport:
 
     @property
     def breach_likely(self) -> bool:
-        """A success that arrived after at least one failure = probable breach."""
+        """A success that arrived after at least one failure = probable breach.
+
+        Any later success counts, not only the first one: an IP that logged in
+        normally earlier in the day and was brute forced afterwards still shows
+        a success following the failures.
+        """
         failures  = [a for a in self.attempts if not a.success]
         successes = [a for a in self.attempts if a.success]
         if not failures or not successes:
             return False
-        return min(s.timestamp for s in successes) > min(f.timestamp for f in failures)
+        return max(s.timestamp for s in successes) > min(f.timestamp for f in failures)
 
 def _unmap(addr):
     """Return the IPv4 address behind an IPv4-mapped IPv6 address.
