@@ -22,6 +22,7 @@ Running with no arguments keeps the interactive prompts.
 ## How it works
 - Parses auth log for repeated failed SSH login attempts
 - Counts a timeout before authentication as a failed attempt (no username is logged)
+- Counts a refused login (`User root from 203.0.113.9 not allowed because not listed in AllowUsers`, and the DenyUsers, AllowGroups, DenyGroups and locked-account refusals) as a failed attempt, unless the same session already logged an attempt
 - Flags IPs that exceed the threshold (default: 5 attempts)
 - Flags a likely breach when a login succeeds after failures from the same IP
 - Groups several offending IPs from one /24 (IPv4) or /64 (IPv6) as a coordinated cluster

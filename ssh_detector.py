@@ -25,6 +25,7 @@ class Attempt:
     epilogue:  bool = False        # preauth disconnect/close, often after a Failed line
     repeats:   int = 1             # messages folded into this line by syslog
     summary:   bool = False        # came from a syslog "message repeated" line
+    refusal:   bool = False        # a "User ... not allowed because" refusal
 
 @dataclass
 class IPReport:
@@ -182,6 +183,12 @@ _PID_RE = re.compile(r"sshd(?:-session)?\[(\d+)\]")
 _FAILED_RE   = re.compile(_TS + r".*Failed (?:password|publickey|keyboard-interactive(?:/\w+)?|none) for (?:invalid user )?(\S+) from ([0-9A-Fa-f:.]+) port (\d+)")
 _INVALID_RE  = re.compile(_TS + r".*Invalid user (\S+) from ([0-9A-Fa-f:.]+)(?:\s+port (\d+))?")
 _ACCEPTED_RE = re.compile(_TS + r".*Accepted (?:password|publickey|keyboard-interactive(?:/\w+)?|none) for (\S+) from ([0-9A-Fa-f:.]+) port (\d+)")
+# sshd refuses a login outright when the account is blocked by AllowUsers,
+# DenyUsers, AllowGroups, DenyGroups, or the account is locked.
+# No password is ever checked, so none of the Failed lines appear.
+_NOT_ALLOWED_RE = re.compile(
+    _TS + r".*\bUser (\S+) from ([0-9A-Fa-f:.]+) not allowed because "
+)
 # sshd logs this when a client stalls before sending any credentials.
 # The address comes before the port, and there is no username.
 _TIMEOUT_RE  = re.compile(_TS + r".*Timeout before authentication for ([0-9A-Fa-f:.]+) port (\d+)")
@@ -306,6 +313,15 @@ def _parse_line(line: str) -> Attempt | None:
                 m.group(1), m.group(2), m.group(3), port, success, line,
                 probe=pattern is _INVALID_RE,
             )
+    m = _NOT_ALLOWED_RE.search(line)
+    if m:
+        a = _attempt(
+            m.group(1), m.group(2), m.group(3), 22, False, line,
+            probe=False,
+        )
+        if a is not None:
+            a.refusal = True
+        return a
     m = _TIMEOUT_RE.search(line)
     if m:
         return _attempt(
@@ -394,6 +410,21 @@ def analyze_log(
     tried = {(a.pid, a.ip, a.user) for a in parsed
              if not a.probe and not a.success and not a.epilogue}
     parsed = [a for a in parsed if not (a.probe and (a.pid, a.ip, a.user) in tried)]
+
+    # A refused account (AllowUsers, DenyUsers, locked account, ...) may be
+    # logged in the same session as an "Invalid user" notice or a Failed
+    # line. Count the refusal only when nothing else in that session was.
+    session_keys = {(a.pid, a.ip) for a in parsed if not a.refusal and a.pid}
+    user_keys = {(a.pid, a.ip, a.user) for a in parsed if not a.refusal}
+    kept_refusals = []
+    for a in parsed:
+        if a.refusal:
+            if a.pid and (a.pid, a.ip) in session_keys:
+                continue
+            if not a.pid and (a.pid, a.ip, a.user) in user_keys:
+                continue
+        kept_refusals.append(a)
+    parsed = kept_refusals
 
     # A preauth disconnect is often logged after Failed/Invalid lines for
     # the same session. Keep it only when it is the only evidence of the try.
