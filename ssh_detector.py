@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import gzip
+import zlib
 import json
 import sys
 import argparse
@@ -350,6 +352,27 @@ def _parse_line(line: str) -> Attempt | None:
 
 # ── Core ──────────────────────────────────────────────────────────────
 
+def _read_log_text(path: Path) -> str:
+    """Read a log as text, decompressing it first when it is gzip-compressed.
+
+    Rotated logs such as auth.log.2.gz are gzip files. Read as plain text
+    they decode to junk, so every line is skipped and the report says no
+    suspicious IPs were found. Gzip is recognised by its magic bytes, not
+    the file name, so a compressed log saved under any name still works.
+    """
+    raw = path.read_bytes()
+    if raw.startswith(b"\x1f\x8b"):
+        try:
+            raw = gzip.decompress(raw)
+        except (OSError, EOFError, ValueError, zlib.error) as exc:
+            raise ValueError(
+                f"Could not decompress gzip log '{path}': {exc}"
+            ) from None
+    # Logs can hold stray non-UTF-8 bytes (attackers control usernames), so
+    # decode leniently rather than crash on the first one.
+    return raw.decode("utf-8", errors="replace")
+
+
 def analyze_log(
     log_file:    str,
     threshold:   int = 5,
@@ -382,9 +405,7 @@ def analyze_log(
     reports: dict[str, IPReport] = {}
 
     try:
-        # Logs can hold stray non-UTF-8 bytes (attackers control usernames), so
-        # decode leniently rather than crash on the first one.
-        lines = Path(log_file).read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = _read_log_text(Path(log_file)).splitlines()
     except FileNotFoundError:
         raise FileNotFoundError(f"Log file not found: '{log_file}'") from None
     except PermissionError:

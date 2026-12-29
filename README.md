@@ -36,6 +36,7 @@ Running with no arguments keeps the interactive prompts.
 - Unknown-username probes are counted once per attempt, even though sshd logs them twice
 - A client that times out before authentication is counted as a failed attempt
 - Syslog's folded repeats (`message repeated N times: [ ... ]` and `last message repeated N times`) are counted as N attempts
+- Gzip-compressed logs, such as rotated auth.log.2.gz files, are decompressed and analysed directly. A damaged gzip file gives a clear error instead of an empty report
 - Usernames come from the log, so control characters are escaped before they reach your terminal
 
 ## Tests
