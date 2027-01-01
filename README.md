@@ -36,6 +36,7 @@ Running with no arguments keeps the interactive prompts.
 - Unknown-username probes are counted once per attempt, even though sshd logs them twice
 - A client that times out before authentication is counted as a failed attempt
 - Syslog's folded repeats (`message repeated N times: [ ... ]` and `last message repeated N times`) are counted as N attempts
+- Dropbear logs (common on OpenWrt routers and other embedded devices): failed attempts (`Bad password attempt`, `Too-long password attempt`, `Bad PAM password attempt`, `Pubkey auth bad signature`), the once-per-connection `Login attempt for nonexistent user` and `Login attempt with wrong user` notices, and successful password, PAM and pubkey logins. A partial success (`extra auth required`) is not counted as a login
 - Gzip-compressed logs, such as rotated auth.log.2.gz files, are decompressed and analysed directly. A damaged gzip file gives a clear error instead of an empty report
 - Usernames come from the log, so control characters are escaped before they reach your terminal
 

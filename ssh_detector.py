@@ -28,6 +28,7 @@ class Attempt:
     repeats:   int = 1             # messages folded into this line by syslog
     summary:   bool = False        # came from a syslog "message repeated" line
     refusal:   bool = False        # a "User ... not allowed because" refusal
+    dropbear:  bool = False        # logged by Dropbear rather than OpenSSH
 
 @dataclass
 class IPReport:
@@ -180,7 +181,7 @@ _TS = (
     r"|\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})"
 )
 
-_PID_RE = re.compile(r"sshd(?:-session)?\[(\d+)\]")
+_PID_RE = re.compile(r"(?:sshd(?:-session)?|dropbear)\[(\d+)\]")
 
 _FAILED_RE   = re.compile(_TS + r".*Failed (?:password|publickey|keyboard-interactive(?:/\w+)?|none) for (?:invalid user )?(\S+) from ([0-9A-Fa-f:.]+) port (\d+)")
 _INVALID_RE  = re.compile(_TS + r".*Invalid user (\S+) from ([0-9A-Fa-f:.]+)(?:\s+port (\d+))?")
@@ -303,6 +304,8 @@ def _expand_repeated(lines: list[str]) -> list[tuple[str, int, bool]]:
 
 
 def _parse_line(line: str) -> Attempt | None:
+    if "dropbear[" in line:
+        return _parse_dropbear_line(line)
     for pattern, success in (
         (_FAILED_RE,   False),
         (_INVALID_RE,  False),
@@ -349,6 +352,75 @@ def _parse_line(line: str) -> Attempt | None:
             a.epilogue = True
         return a
     return None
+
+# Dropbear, the SSH server common on OpenWrt routers and embedded devices,
+# writes different messages from OpenSSH, and puts the client address and
+# port together as IP:PORT (IPv6 addresses are not bracketed).
+_DROPBEAR_FAILED_RE = re.compile(
+    _TS + r".*\bdropbear\[\d+\]: (?:Bad password attempt|Too-long password attempt"
+    r"|Bad PAM password attempt) for '(.+)' from (\S+)\s*$"
+)
+_DROPBEAR_PUBKEY_BAD_RE = re.compile(
+    _TS + r".*\bdropbear\[\d+\]: Pubkey auth bad signature for '(.+)' with key .+ from (\S+)\s*$"
+)
+# Logged once per connection, before the password tries for that user.
+_DROPBEAR_PROBE_RE = re.compile(
+    _TS + r".*\bdropbear\[\d+\]: (?:Login attempt for nonexistent user"
+    r"(?: '([^']+)')?|Login attempt with wrong user ([^ ']+)) from (\S+)\s*$"
+)
+_DROPBEAR_OK_RE = re.compile(
+    _TS + r".*\bdropbear\[\d+\]: (?:Password auth succeeded|PAM password auth succeeded"
+    r"|Pubkey auth succeeded) for '(.+)' .*\bfrom (\S+?)(, extra auth required)?\s*$"
+)
+
+
+def _split_dropbear_addr(text: str) -> tuple[str, int] | None:
+    """Split Dropbear's IP:PORT into (address, port), or None if it is not one.
+
+    An IPv6 address holds colons of its own, so the port is whatever follows
+    the last colon, and the address is only accepted if it parses.
+    """
+    host, sep, port_text = text.rpartition(":")
+    if not sep or not port_text.isascii() or not port_text.isdigit():
+        return None
+    host = host.strip("[]")
+    try:
+        ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return None
+    return host, int(port_text)
+
+
+def _parse_dropbear_line(line: str) -> Attempt | None:
+    if "dropbear[" not in line:
+        return None
+    for pattern, success, probe in (
+        (_DROPBEAR_FAILED_RE, False, False),
+        (_DROPBEAR_PUBKEY_BAD_RE, False, False),
+        (_DROPBEAR_PROBE_RE, False, True),
+        (_DROPBEAR_OK_RE, True, False),
+    ):
+        m = pattern.search(line)
+        if not m:
+            continue
+        # A partial success still needs another factor, so it is not a login.
+        if success and m.group(4):
+            return None
+        if pattern is _DROPBEAR_PROBE_RE:
+            # Group 2: quoted name on older builds. Group 3: the "wrong user" name.
+            user = m.group(2) or m.group(3) or "(unknown)"
+            addr = m.group(4)
+        else:
+            user, addr = m.group(2), m.group(3)
+        where = _split_dropbear_addr(addr)
+        if where is None:
+            return None
+        attempt = _attempt(m.group(1), user, where[0], where[1], success, line, probe=probe)
+        if attempt is not None:
+            attempt.dropbear = True
+        return attempt
+    return None
+
 
 # ── Core ──────────────────────────────────────────────────────────────
 
@@ -430,7 +502,17 @@ def analyze_log(
     # the password failures and drop the notice they already account for.
     tried = {(a.pid, a.ip, a.user) for a in parsed
              if not a.probe and not a.success and not a.epilogue}
-    parsed = [a for a in parsed if not (a.probe and (a.pid, a.ip, a.user) in tried)]
+    # Dropbear's nonexistent-user notice names no user, so it is matched to
+    # the password tries of the same connection (same process id) instead.
+    db_tried = {(a.pid, a.ip) for a in parsed
+                if a.dropbear and not a.probe and not a.success and a.pid}
+    parsed = [
+        a for a in parsed
+        if not (a.probe and (
+            (a.pid, a.ip) in db_tried if a.dropbear
+            else (a.pid, a.ip, a.user) in tried
+        ))
+    ]
 
     # A refused account (AllowUsers, DenyUsers, locked account, ...) may be
     # logged in the same session as an "Invalid user" notice or a Failed
